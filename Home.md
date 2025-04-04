@@ -1,4 +1,9 @@
 # Proyecto de pruebas de concurrencia
+
+## Made by:
+*  Juan Pablo Corral
+*  Axel Ariza Pulido
+
 # Análisis de Concurrencia en Transferencias de Fondos
 
 ## 1. Introducción
@@ -294,3 +299,71 @@ A continuación se describen los distintos enfoques evaluados para controlar la 
                 Thread.currentThread().getId(), originAccountId, targetAccountId, originAccount.getBalance(), targetAccount.getBalance());
     }
 ```
+
+### 3. Análisis de Efectividad: Bloqueo Pesimista y Optimista
+
+En el contexto de la gestión de concurrencia para las operaciones de transferencia de fondos, las estrategias de **Bloqueo Pesimista (Pessimistic Locking)** y **Bloqueo Optimista (Optimistic Locking)** demostraron ser particularmente efectivas para garantizar la integridad de los datos y manejar el acceso simultáneo a las cuentas. Aunque operan bajo filosofías distintas, ambas logran prevenir condiciones de carrera críticas, como las "lost updates" (actualizaciones perdidas), donde el resultado de una transacción es sobrescrito incorrectamente por otra concurrente.
+
+---
+
+#### a. Bloqueo Pesimista (Pessimistic Locking)
+
+**Cómo Funciona:**
+El bloqueo pesimista opera bajo la premisa de que los conflictos son probables. Por lo tanto, antes de realizar cualquier operación sobre un recurso compartido (en este caso, las cuentas bancarias), la transacción adquiere un bloqueo exclusivo sobre dicho recurso a nivel de la base de datos (usualmente mediante sentencias como `SELECT ... FOR UPDATE`). Este bloqueo se mantiene durante toda la transacción.
+
+**Efectividad en Concurrencia:**
+1.  **Prevención Directa de Conflictos:** Al bloquear el recurso (las filas de las cuentas `originAccount` y `targetAccount`), cualquier otra transacción que intente acceder a *esas mismas filas* con intención de modificarlas será detenida (bloqueada) hasta que la transacción original libere los bloqueos (al hacer commit o rollback).
+2.  **Garantía de Integridad:** Esto asegura que la secuencia "leer saldo -> verificar fondos -> restar saldo -> sumar saldo -> guardar saldos" ocurra de manera aislada para las cuentas involucradas, evitando que otra transacción interfiera a mitad de camino y cause inconsistencias.
+3.  **Simplicidad Relativa:** La lógica de manejo de concurrencia se delega en gran medida al sistema de gestión de base de datos.
+
+**Consideraciones:**
+* **Rendimiento:** Puede reducir el throughput (transacciones por segundo) en escenarios de alta contención, ya que las transacciones pasan tiempo esperando la liberación de bloqueos.
+* **Deadlocks:** Es susceptible a deadlocks (bloqueos mutuos) si las transacciones adquieren bloqueos en órdenes diferentes, aunque esto se puede mitigar adquiriendo bloqueos en un orden consistente.
+
+**Resultados Cuantitativos (Pesimista):**
+* Tasa de éxito bajo carga simulada de [Número] usuarios concurrentes: **[Insertar Número]%**
+* Throughput promedio (transferencias/segundo): **[Insertar Número]**
+* Latencia promedio por transferencia exitosa: **[Insertar Número] ms**
+* Tasa de error (timeouts, deadlocks detectados): **[Insertar Número]%**
+
+**Gráfica 1: Rendimiento del Bloqueo Pesimista vs. Carga Concurrente**
+
+---
+
+#### b. Bloqueo Optimista (Optimistic Locking)
+
+**Cómo Funciona:**
+El bloqueo optimista asume que los conflictos son poco frecuentes. Las transacciones leen los datos sin adquirir bloqueos iniciales. Para detectar conflictos, se utiliza un mecanismo de versionamiento (a menudo un campo `@Version` en la entidad JPA/Hibernate).
+1.  Una transacción lee los datos, incluyendo su número de versión actual.
+2.  Realiza las operaciones (restar/sumar saldo) en memoria.
+3.  Al intentar confirmar (guardar los cambios), verifica si el número de versión de los datos en la base de datos *sigue siendo el mismo* que cuando se leyeron.
+    * Si la versión coincide, la actualización se realiza y el número de versión se incrementa.
+    * Si la versión no coincide (significa que otra transacción modificó los datos mientras tanto), la operación de guardado falla (lanzando una `OptimisticLockingFailureException`).
+
+**Efectividad en Concurrencia:**
+1.  **Detección de Conflictos:** Detecta eficazmente si ha ocurrido una modificación concurrente justo antes de confirmar los cambios.
+2.  **Alto Rendimiento en Baja Contención:** Como no hay bloqueos iniciales, permite un alto grado de paralelismo cuando los conflictos son raros, resultando en buen throughput.
+3.  **Mecanismo de Reintento:** Combinado con una estrategia de reintento (`@Retryable`), las fallas por bloqueo optimista pueden manejarse automáticamente, reintentando la transacción completa. Esto permite que la operación eventualmente tenga éxito si el conflicto fue transitorio.
+
+**Consideraciones:**
+* **Trabajo Desperdiciado:** Si un conflicto ocurre y la transacción falla, todo el trabajo realizado en esa transacción (hasta el punto de la falla) se desperdicia y debe repetirse.
+* **Degradación en Alta Contención:** En escenarios de muy alta contención sobre los mismos recursos, la tasa de fallos y reintentos puede aumentar significativamente, degradando el rendimiento e incluso superando la sobrecarga del bloqueo pesimista.
+* **Complejidad de Reintentos:** La lógica de reintentos debe manejar adecuadamente la propagación de transacciones (`Propagation.REQUIRES_NEW`) para asegurar que cada intento sea atómico.
+
+**Resultados Cuantitativos (Optimista con Reintentos):**
+* Tasa de éxito bajo carga simulada de [Número] usuarios concurrentes (considerando reintentos exitosos): **[Insertar Número]%**
+* Throughput promedio (transferencias/segundo): **[Insertar Número]**
+* Latencia promedio por transferencia exitosa (puede incluir tiempo de reintentos): **[Insertar Número] ms**
+* Tasa de fallos iniciales por `OptimisticLockingFailureException` (antes de reintentos): **[Insertar Número]%**
+* Número promedio de reintentos por transacción conflictiva: **[Insertar Número]**
+
+**Gráfica 2: Rendimiento del Bloqueo Optimista vs. Carga Concurrente**
+
+**Conclusión Parcial:**
+
+Tanto el bloqueo pesimista como el optimista ofrecen mecanismos robustos para mantener la consistencia en entornos concurrentes. La elección entre uno y otro a menudo depende de la naturaleza de la aplicación y la frecuencia esperada de conflictos:
+
+* El **Bloqueo Pesimista** es generalmente preferible cuando la **contención es alta** y la prioridad es garantizar la ejecución sin fallos por conflicto (a costa de un posible menor paralelismo).
+* El **Bloqueo Optimista** tiende a ser más eficiente cuando la **contención es baja o moderada**, permitiendo mayor paralelismo, pero requiere una gestión cuidadosa de los reintentos ante fallos.
+
+Los resultados [a insertar] indicarán cuál de estas estrategias ofreció el mejor balance entre rendimiento y consistencia bajo las condiciones específicas de prueba.
