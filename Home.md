@@ -358,7 +358,7 @@ Tasa de éxito bajo carga simulada de [Número] usuarios concurrentes (considera
 Throughput promedio (transferencias/segundo): 5
 Número promedio de reintentos por transacción conflictiva: 3
 
-![Diagrama UML](Anexos/GraficaGeneral.png)
+![](Anexos/GraficaGeneral.jpg)
 
 es el 2 pico donde se ve una distribución de cargas mós o menos.
 Ultimos resultados obtenidos: 
