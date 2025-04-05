@@ -324,10 +324,10 @@ Resultados Cuantitativos (Pesimista):
 
 * Tasa de éxito bajo carga simulada de [Número] usuarios concurrentes: 100%
 * Throughput promedio (transferencias/segundo):
-![Grafica ThroPessimistic](Anexos/ThroPessimistic.png)
+![Grafica ThroPessimistic](https://github.com/arizaxel16/Transaction-Concurrency-Testing.git/Anexos/ThroPessimistic.png)
 * Latencia promedio por transferencia exitosa: 3ms
 Gráfica 1: Rendimiento del Bloqueo Pesimista vs. Carga Concurrente
-![Grafica General](Anexos/GraficaGeneral.jpg)
+![Grafica General](https://github.com/arizaxel16/Transaction-Concurrency-Testing.git/Anexos/GraficaGeneral.jpg)
 
 Aquí en este diagrama el es el 3 pico donde se la distribución de carga correcta entre BD y Java.
 
@@ -358,7 +358,7 @@ Tasa de éxito bajo carga simulada de [Número] usuarios concurrentes (considera
 Throughput promedio (transferencias/segundo): 5
 Número promedio de reintentos por transacción conflictiva: 3
 
-![](Anexos/GraficaGeneral.jpg)
+![Grafica General](https://github.com/arizaxel16/Transaction-Concurrency-Testing.git/Anexos/GraficaGeneral.jpg)
 
 es el 2 pico donde se ve una distribución de cargas mós o menos.
 Ultimos resultados obtenidos: 
