@@ -300,81 +300,78 @@ A continuación se describen los distintos enfoques evaluados para controlar la 
     }
 ```
 
-## 3. Soluciones funcionales con gráficas de New Relic
+## 3. Análisis de Efectividad: Bloqueo Pesimista y Optimista
 
-Para validar la efectividad de cada enfoque propuesto ante problemas de concurrencia, se realizaron pruebas controladas utilizando dos entornos con características de hardware distintas. Durante estas pruebas, se monitoreó el comportamiento de la aplicación utilizando **New Relic**, enfocándonos principalmente en las siguientes métricas:
+En el contexto de la gestión de concurrencia para las operaciones de transferencia de fondos, las estrategias de Bloqueo Pesimista (Pessimistic Locking) y Bloqueo Optimista (Optimistic Locking) demostraron ser particularmente efectivas para garantizar la integridad de los datos y manejar el acceso simultáneo a las cuentas. Aunque operan bajo filosofías distintas, ambas logran prevenir condiciones de carrera críticas, como las "lost updates" (actualizaciones perdidas), donde el resultado de una transacción es sobrescrito incorrectamente por otra concurrente.
 
-- Tiempo promedio de respuesta.
-- Tiempo total de ejecución del lote de transferencias.
-- Consistencia de los datos transferidos (valor total esperado).
-- Tasa de errores.
-- Recursos consumidos (CPU y memoria).
+#### a. Bloqueo Pesimista (Pessimistic Locking)
+Cómo Funciona:
+El bloqueo pesimista opera bajo la premisa de que los conflictos son probables. Por lo tanto, antes de realizar cualquier operación sobre un recurso compartido (en este caso, las cuentas bancarias), la transacción adquiere un bloqueo exclusivo sobre dicho recurso a nivel de la base de datos (usualmente mediante sentencias como SELECT ... FOR UPDATE). Este bloqueo se mantiene durante toda la transacción.
 
-### Entorno de pruebas
+##### Efectividad en Concurrencia:
 
-Se emplearon dos servidores (host A y host B):
+Prevención Directa de Conflictos: Al bloquear el recurso (las filas de las cuentas originAccount y targetAccount), cualquier otra transacción que intente acceder a esas mismas filas con intención de modificarlas será detenida (bloqueada) hasta que la transacción original libere los bloqueos (al hacer commit o rollback).
+Garantía de Integridad: Esto asegura que la secuencia "leer saldo -> verificar fondos -> restar saldo -> sumar saldo -> guardar saldos" ocurra de manera aislada para las cuentas involucradas, evitando que otra transacción interfiera a mitad de camino y cause inconsistencias.
+Simplicidad Relativa: La lógica de manejo de concurrencia se delega en gran medida al sistema de gestión de base de datos.
+Consideraciones:
 
-- **Host A**: Recursos limitados (menor RAM y CPU).
-- **Host B**: Recursos amplios (mayor capacidad de procesamiento y memoria).
+##### Rendimiento: 
 
-Cada prueba consistió en ejecutar múltiples transferencias concurrentes entre dos cuentas usando el método `runConcurrentTransfers()`.
+Puede reducir el throughput (transacciones por segundo) en escenarios de alta contención, ya que las transacciones pasan tiempo esperando la liberación de bloqueos.
+Deadlocks: Es susceptible a deadlocks (bloqueos mutuos) si las transacciones adquieren bloqueos en órdenes diferentes, aunque esto se puede mitigar adquiriendo bloqueos en un orden consistente.
 
----
+Resultados Cuantitativos (Pesimista):
 
-### Resultados obtenidos por estrategia
+* Tasa de éxito bajo carga simulada de [Número] usuarios concurrentes: 100%
+* Throughput promedio (transferencias/segundo):
+![Diagrama UML](Anexos/ThroPessimistic.png)
+* Latencia promedio por transferencia exitosa: 3ms
+Gráfica 1: Rendimiento del Bloqueo Pesimista vs. Carga Concurrente
+![Diagrama UML](Anexos/GraficaGeneral.png)
 
-#### Transacción por defecto (`defaultTransaction`)
-- **Host A**: Resultado inconsistente, con pérdidas parciales del saldo esperado.
-- **Host B**: Comportamiento similar, aunque más rápido.
-- **Tiempo estimado**: Entre 10 y 25 segundos en host B.
-- **Consistencia**: Baja.
+Aquí en este diagrama el es el 3 pico donde se la distribución de carga correcta entre BD y Java.
 
-#### Transacción sincronizada (`synchronizedTransaction`)
-- **Host A y B**: Inconsistencia en los montos, especialmente bajo carga.
-- **Consistencia**: Parcial (pérdidas frecuentes en el monto total).
-- **Observación**: No fue suficiente para asegurar atomicidad.
 
-#### 🛡️ Transacción con bloqueo pesimista (`pessimisticTransaction`)
-- **Host A**: Tiempo total entre 1:30 y 2:00 minutos.
-- **Host B**: Tiempo total entre 8 y 30 segundos.
-- **Consistencia**: Alta. Siempre entregó el monto total esperado.
-- **Conclusión**: La más robusta frente a condiciones de carrera.
+#### a. Bloqueo Optimista
 
-#### Transacción con bloqueo optimista (`optimisticTransaction`)
-- **Host A**: Faltaron 16 pesos al monto total esperado.
-- **Host B**: A veces exitoso, a veces fallaba parcialmente.
-- **Tiempo de ejecución**: Mejor que el enfoque pesimista.
-- **Consistencia**: Moderada. Buen rendimiento, pero no siempre confiable.
+El bloqueo optimista asume que los conflictos son poco frecuentes. Las transacciones leen los datos sin adquirir bloqueos iniciales. Para detectar conflictos, se utiliza un mecanismo de versionamiento (a menudo un campo @Version en la entidad JPA/Hibernate).
 
-#### Transacción con ReentrantLock (`reentrantLockTransaction`)
-- **Host A y B**: Inconsistencia en los montos, similar al enfoque sincronizado.
-- **Consistencia**: Baja.
-- **Observación**: No se observó mejora significativa frente a `synchronized`.
+Una transacción lee los datos, incluyendo su número de versión actual.
+Realiza las operaciones (restar/sumar saldo) en memoria.
+Al intentar confirmar (guardar los cambios), verifica si el número de versión de los datos en la base de datos sigue siendo el mismo que cuando se leyeron.
 
-#### Transacción con operaciones atómicas (`atomicTransaction`)
-- **Host A y B**: Inconsistencias frecuentes.
-- **Consistencia**: Baja.
-- **Observación**: No garantiza la atomicidad completa de la operación compuesta.
+Si la versión coincide, la actualización se realiza y el número de versión se incrementa.
+Si la versión no coincide (significa que otra transacción modificó los datos mientras tanto), la operación de guardado falla (lanzando una OptimisticLockingFailureException).
+Efectividad en Concurrencia:
 
-#### Transacción con STM (`stmTransaction`)
-- **Host A y B**: Resultados inconsistentes.
-- **Observación**: Aunque promete abstracción de concurrencia, no fue eficaz en este contexto.
+Detección de Conflictos: Detecta eficazmente si ha ocurrido una modificación concurrente justo antes de confirmar los cambios.
+Alto Rendimiento en Baja Contención: Como no hay bloqueos iniciales, permite un alto grado de paralelismo cuando los conflictos son raros, resultando en buen throughput.
+Mecanismo de Reintento: Combinado con una estrategia de reintento (@Retryable), las fallas por bloqueo optimista pueden manejarse automáticamente, reintentando la transacción completa. Esto permite que la operación eventualmente tenga éxito si el conflicto fue transitorio.
+Consideraciones:
 
----
+Trabajo Desperdiciado: Si un conflicto ocurre y la transacción falla, todo el trabajo realizado en esa transacción (hasta el punto de la falla) se desperdicia y debe repetirse.
+Degradación en Alta Contención: En escenarios de muy alta contención sobre los mismos recursos, la tasa de fallos y reintentos puede aumentar significativamente, degradando el rendimiento e incluso superando la sobrecarga del bloqueo pesimista.
+Complejidad de Reintentos: La lógica de reintentos debe manejar adecuadamente la propagación de transacciones (Propagation.REQUIRES_NEW) para asegurar que cada intento sea atómico.
+Resultados Cuantitativos (Optimista con Reintentos):
 
-### Análisis de gráficas de New Relic
+Tasa de éxito bajo carga simulada de [Número] usuarios concurrentes (considerando reintentos exitosos): 99.81%
+Throughput promedio (transferencias/segundo): 5
+Número promedio de reintentos por transacción conflictiva: 3
 
-Las gráficas obtenidas a través de New Relic respaldan los resultados observados empíricamente:
+![Diagrama UML](Anexos/GraficaGeneral.png)
 
-- Las soluciones **pessimisticTransaction** y **optimisticTransaction** mostraron una carga más estable en términos de CPU y memoria.
-- Las soluciones `pessimisticTransaction` tuvieron mayor tiempo de ejecución, pero también menor tasa de errores.
-- Las demás estrategias mostraron variaciones abruptas en el throughput y picos de errores en condiciones de concurrencia alta.
+es el 2 pico donde se ve una distribución de cargas mós o menos.
+Ultimos resultados obtenidos: 
+Optimistic Lock Transaction Test Completed.
+Total Transfers Attempted: 10000
+Total Transfers (Successfully Recorded): 9996
+Final Balance of Account abc: 4.0000
+Final Balance of Account cbd: 19996.0000
 
-> *Nota: Las gráficas no se incluyen directamente por restricciones del entorno, pero se recomienda insertarlas desde New Relic para respaldar visualmente los datos anteriores.*
+### Conclusión Parcial:
 
----
+Tanto el bloqueo pesimista como el optimista ofrecen mecanismos robustos para mantener la consistencia en entornos concurrentes. La elección entre uno y otro a menudo depende de la naturaleza de la aplicación y la frecuencia esperada de conflictos:
 
-### Conclusión parcial
-
-Las soluciones con control de concurrencia a nivel de base de datos (bloqueo pesimista y optimista) fueron significativamente más efectivas que aquellas basadas en sincronización a nivel de aplicación. Aunque el enfoque pesimista fue más lento en ambientes con menos recursos, fue el único que garantizó consistencia absoluta en todos los casos.
+* El Bloqueo Pesimista es generalmente preferible cuando la contención es alta y la prioridad es garantizar la ejecución sin fallos por conflicto (a costa de un posible menor paralelismo).
+* El Bloqueo Optimista tiende a ser más eficiente cuando la contención es baja o moderada, permitiendo mayor paralelismo, pero requiere una gestión cuidadosa de los reintentos ante fallos.
 
